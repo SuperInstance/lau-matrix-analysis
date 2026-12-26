@@ -2,25 +2,25 @@
 //!
 //! Matrix analysis: decompositions, perturbation theory, structured matrices, and matrix functions.
 
+pub mod agent_analysis;
 pub mod decompositions;
+pub mod kronecker;
+pub mod matrix_functions;
 pub mod norms;
 pub mod perturbation;
 pub mod positive_definite;
 pub mod sparse;
-pub mod kronecker;
-pub mod matrix_functions;
 pub mod structured;
-pub mod agent_analysis;
 
+pub use agent_analysis::*;
 pub use decompositions::*;
+pub use kronecker::*;
+pub use matrix_functions::*;
 pub use norms::*;
 pub use perturbation::*;
 pub use positive_definite::*;
 pub use sparse::*;
-pub use kronecker::*;
-pub use matrix_functions::*;
 pub use structured::*;
-pub use agent_analysis::*;
 
 use nalgebra::DMatrix;
 use nalgebra::DVector;

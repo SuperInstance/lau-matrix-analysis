@@ -5,11 +5,7 @@ use num_traits::sign::Signed;
 type Mat = DMatrix<f64>;
 
 fn pd_matrix() -> Mat {
-    DMatrix::from_row_slice(3, 3, &[
-        2.0, 1.0, 0.0,
-        1.0, 3.0, 1.0,
-        0.0, 1.0, 2.0,
-    ])
+    DMatrix::from_row_slice(3, 3, &[2.0, 1.0, 0.0, 1.0, 3.0, 1.0, 0.0, 1.0, 2.0])
 }
 
 fn identity(n: usize) -> Mat {
@@ -30,11 +26,7 @@ fn test_lu_identity() {
 
 #[test]
 fn test_lu_general() {
-    let a = DMatrix::from_row_slice(3, 3, &[
-        2.0, 3.0, 1.0,
-        4.0, 7.0, 5.0,
-        6.0, 18.0, 22.0,
-    ]);
+    let a = DMatrix::from_row_slice(3, 3, &[2.0, 3.0, 1.0, 4.0, 7.0, 5.0, 6.0, 18.0, 22.0]);
     let res = lu(&a).unwrap();
     let pa = &res.p * &a;
     let lu_mat = &res.l * &res.u;
@@ -44,11 +36,7 @@ fn test_lu_general() {
 
 #[test]
 fn test_lu_l_is_unit_lower() {
-    let a = DMatrix::from_row_slice(3, 3, &[
-        1.0, 2.0, 3.0,
-        4.0, 5.0, 6.0,
-        7.0, 8.0, 10.0,
-    ]);
+    let a = DMatrix::from_row_slice(3, 3, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0]);
     let res = lu(&a).unwrap();
     for i in 0..3 {
         assert!((res.l[(i, i)] - 1.0).abs() < 1e-10);
@@ -71,11 +59,7 @@ fn test_qr_identity() {
 
 #[test]
 fn test_qr_general() {
-    let a = DMatrix::from_row_slice(3, 3, &[
-        1.0, 2.0, 3.0,
-        4.0, 5.0, 6.0,
-        7.0, 8.0, 10.0,
-    ]);
+    let a = DMatrix::from_row_slice(3, 3, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0]);
     let res = qr(&a).unwrap();
     let qr_mat = &res.q * &res.r;
     let diff = &a - &qr_mat;
@@ -84,11 +68,7 @@ fn test_qr_general() {
 
 #[test]
 fn test_qr_orthogonality() {
-    let a = DMatrix::from_row_slice(3, 3, &[
-        1.0, 2.0, 3.0,
-        4.0, 5.0, 6.0,
-        7.0, 8.0, 10.0,
-    ]);
+    let a = DMatrix::from_row_slice(3, 3, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0]);
     let res = qr(&a).unwrap();
     let qtq = res.q.transpose() * &res.q;
     let diff = &qtq - &identity(3);
@@ -122,11 +102,7 @@ fn test_svd_identity() {
 
 #[test]
 fn test_svd_reconstruction() {
-    let a = DMatrix::from_row_slice(3, 2, &[
-        1.0, 2.0,
-        3.0, 4.0,
-        5.0, 6.0,
-    ]);
+    let a = DMatrix::from_row_slice(3, 2, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     let res = svd(&a).unwrap();
     let r = res.sigma.len();
     // U: 3×r, Sigma: r×r (diagonal), V: 2×r
@@ -221,11 +197,7 @@ fn test_trace() {
 
 #[test]
 fn test_rank() {
-    let a = DMatrix::from_row_slice(3, 3, &[
-        1.0, 2.0, 3.0,
-        4.0, 5.0, 6.0,
-        7.0, 8.0, 9.0,
-    ]);
+    let a = DMatrix::from_row_slice(3, 3, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
     assert_eq!(rank(&a, 1e-6), Some(2));
 }
 
@@ -234,18 +206,16 @@ fn test_rank() {
 #[test]
 fn test_weyl_bound() {
     let a = pd_matrix();
-    let e = DMatrix::from_row_slice(3, 3, &[
-        0.01, 0.0, 0.0,
-        0.0, -0.01, 0.0,
-        0.0, 0.0, 0.01,
-    ]);
+    let e = DMatrix::from_row_slice(3, 3, &[0.01, 0.0, 0.0, 0.0, -0.01, 0.0, 0.0, 0.0, 0.01]);
     let bound = weyl_bound(&e);
     let eig_a = eigen(&a).unwrap();
     let eig_ap = eigen(&(&a + &e)).unwrap();
     let mut max_shift = 0.0f64;
     for i in 0..3 {
         let shift = (eig_ap.eigenvalues[i] - eig_a.eigenvalues[i]).abs();
-        if shift > max_shift { max_shift = shift; }
+        if shift > max_shift {
+            max_shift = shift;
+        }
     }
     assert!(max_shift <= bound + 1e-6);
 }
@@ -299,7 +269,9 @@ fn test_pd_verify() {
 #[test]
 fn test_sparse_identity() {
     let mut s = SparseCOO::new(3, 3);
-    for i in 0..3 { s.add_entry(i, i, 1.0); }
+    for i in 0..3 {
+        s.add_entry(i, i, 1.0);
+    }
     assert_eq!(s.nnz(), 3);
     let dense = s.to_dense().unwrap();
     let diff = &dense - &identity(3);
@@ -342,12 +314,13 @@ fn test_kron_basic() {
     let k = kron(&a, &b);
     assert_eq!(k.nrows(), 4);
     assert_eq!(k.ncols(), 4);
-    let expected = DMatrix::from_row_slice(4, 4, &[
-        1.0, 0.0, 2.0, 0.0,
-        0.0, 1.0, 0.0, 2.0,
-        3.0, 0.0, 4.0, 0.0,
-        0.0, 3.0, 0.0, 4.0,
-    ]);
+    let expected = DMatrix::from_row_slice(
+        4,
+        4,
+        &[
+            1.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 2.0, 3.0, 0.0, 4.0, 0.0, 0.0, 3.0, 0.0, 4.0,
+        ],
+    );
     let diff = &k - &expected;
     assert!(diff.iter().all(|v| v.abs() < 1e-10));
 }
@@ -390,10 +363,8 @@ fn test_matrix_exp_zero() {
 #[test]
 fn test_matrix_exp_identity() {
     let exp = matrix_exp(&identity(2)).unwrap();
-    let expected = DMatrix::from_row_slice(2, 2, &[
-        std::f64::consts::E, 0.0,
-        0.0, std::f64::consts::E,
-    ]);
+    let expected =
+        DMatrix::from_row_slice(2, 2, &[std::f64::consts::E, 0.0, 0.0, std::f64::consts::E]);
     let diff = &exp - &expected;
     assert!(diff.iter().all(|v| v.abs() < 1e-8));
 }
@@ -525,11 +496,7 @@ fn test_hankel_basic() {
 
 #[test]
 fn test_build_similarity_matrix() {
-    let features = DMatrix::from_row_slice(3, 2, &[
-        0.0, 0.0,
-        1.0, 0.0,
-        0.0, 1.0,
-    ]);
+    let features = DMatrix::from_row_slice(3, 2, &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
     let sim = build_similarity_matrix(&features, 1.0);
     assert_eq!(sim.nrows(), 3);
     for i in 0..3 {
@@ -541,12 +508,13 @@ fn test_build_similarity_matrix() {
 
 #[test]
 fn test_agent_similarity_analysis() {
-    let sim = DMatrix::from_row_slice(4, 4, &[
-        1.0, 0.8, 0.1, 0.1,
-        0.8, 1.0, 0.1, 0.1,
-        0.1, 0.1, 1.0, 0.9,
-        0.1, 0.1, 0.9, 1.0,
-    ]);
+    let sim = DMatrix::from_row_slice(
+        4,
+        4,
+        &[
+            1.0, 0.8, 0.1, 0.1, 0.8, 1.0, 0.1, 0.1, 0.1, 0.1, 1.0, 0.9, 0.1, 0.1, 0.9, 1.0,
+        ],
+    );
     let result = analyze_agent_similarity(&sim, 2, 1e-6).unwrap();
     assert_eq!(result.n_agents, 4);
     assert!(result.is_psd);
@@ -557,11 +525,7 @@ fn test_agent_similarity_analysis() {
 
 #[test]
 fn test_agent_diversity_identical() {
-    let sim = DMatrix::from_row_slice(3, 3, &[
-        1.0, 1.0, 1.0,
-        1.0, 1.0, 1.0,
-        1.0, 1.0, 1.0,
-    ]);
+    let sim = DMatrix::from_row_slice(3, 3, &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]);
     let div = agent_diversity(&sim);
     assert!(div < 0.1);
 }
@@ -586,11 +550,7 @@ fn test_svd_norm_relation() {
 
 #[test]
 fn test_lu_solve_consistency() {
-    let a = DMatrix::from_row_slice(3, 3, &[
-        2.0, 1.0, 1.0,
-        4.0, 3.0, 3.0,
-        8.0, 7.0, 9.0,
-    ]);
+    let a = DMatrix::from_row_slice(3, 3, &[2.0, 1.0, 1.0, 4.0, 3.0, 3.0, 8.0, 7.0, 9.0]);
     let b = DVector::from_vec(vec![1.0, 1.0, 1.0]);
     let x = solve(&a, &b).unwrap();
     let ax = &a * &x;
@@ -621,10 +581,8 @@ fn test_sparse_transpose() {
 #[test]
 fn test_matrix_exp_pade_identity() {
     let exp = matrix_exp_pade(&identity(2)).unwrap();
-    let expected = DMatrix::from_row_slice(2, 2, &[
-        std::f64::consts::E, 0.0,
-        0.0, std::f64::consts::E,
-    ]);
+    let expected =
+        DMatrix::from_row_slice(2, 2, &[std::f64::consts::E, 0.0, 0.0, std::f64::consts::E]);
     let diff = &exp - &expected;
     assert!(diff.iter().all(|v| v.abs() < 1.0));
 }

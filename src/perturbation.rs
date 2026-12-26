@@ -1,8 +1,8 @@
 //! Perturbation theory: eigenvalue sensitivity, condition number of eigenproblem.
 
-use crate::Mat;
 use crate::decompositions::{eigen, real_eigenvalues};
 use crate::norms::operator_norm;
+use crate::Mat;
 
 /// Eigenvalue condition number: for each eigenvalue λ_i, compute the condition number
 /// κ_i = 1 / |y_i^H x_i| where x_i, y_i are right and left eigenvectors.

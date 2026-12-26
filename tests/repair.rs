@@ -63,14 +63,28 @@ fn svd_keeps_zero_singular_values() {
     }
     let mut r = Rng(2);
     for _ in 0..400 {
-        let (rows, cols, k) = (1 + r.0 as usize % 5, 1 + (r.0 >> 8) as usize % 5, 1 + (r.0 >> 16) as usize % 3);
+        let (rows, cols, k) = (
+            1 + r.0 as usize % 5,
+            1 + (r.0 >> 8) as usize % 5,
+            1 + (r.0 >> 16) as usize % 3,
+        );
         let a = r.mat(rows, k) * r.mat(k, cols);
         let s = svd(&a).unwrap();
         let n = rows.min(cols);
         assert_eq!(s.sigma.len(), n);
-        assert!(close(&(&s.u * Mat::from_diagonal(&s.sigma) * s.v.transpose()), &a, 1e-12));
-        assert!(close(&(s.u.transpose() * &s.u), &Mat::identity(n, n), 1e-12), "{a}");
-        assert!(close(&(s.v.transpose() * &s.v), &Mat::identity(n, n), 1e-12), "{a}");
+        assert!(close(
+            &(&s.u * Mat::from_diagonal(&s.sigma) * s.v.transpose()),
+            &a,
+            1e-12
+        ));
+        assert!(
+            close(&(s.u.transpose() * &s.u), &Mat::identity(n, n), 1e-12),
+            "{a}"
+        );
+        assert!(
+            close(&(s.v.transpose() * &s.v), &Mat::identity(n, n), 1e-12),
+            "{a}"
+        );
     }
 }
 
@@ -87,7 +101,11 @@ fn lu_and_qr_multiply_back() {
     assert!((&f.p * &a - &f.l * &f.u).amax() < 1e-30);
     let a = m(3, 2, &[1.0, 2.0, 1.0, 2.0, 1.0, 2.0]);
     let f = qr(&a).unwrap();
-    assert!(close(&(f.q.transpose() * &f.q), &Mat::identity(2, 2), 1e-12));
+    assert!(close(
+        &(f.q.transpose() * &f.q),
+        &Mat::identity(2, 2),
+        1e-12
+    ));
     assert!(close(&(&f.q * &f.r), &a, 1e-12));
 }
 

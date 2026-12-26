@@ -41,7 +41,10 @@ pub fn circulant(first_row: &[f64]) -> Mat {
 
 /// Fast circulant-vector multiplication via DFT-like approach (O(n^2) fallback).
 /// For production, would use FFT — here we use the circulant structure directly.
-pub fn circulant_mul(first_row: &[f64], v: &nalgebra::DVector<f64>) -> Option<nalgebra::DVector<f64>> {
+pub fn circulant_mul(
+    first_row: &[f64],
+    v: &nalgebra::DVector<f64>,
+) -> Option<nalgebra::DVector<f64>> {
     let n = first_row.len();
     if v.len() != n {
         return None;

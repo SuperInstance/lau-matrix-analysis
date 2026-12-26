@@ -281,7 +281,10 @@ pub fn real_eigenvalues(a: &Mat) -> Option<VecN> {
     let scale = a.amax();
     let schur = nalgebra::linalg::Schur::try_new(a.clone(), f64::EPSILON, 10_000)?;
     let values = schur.complex_eigenvalues();
-    if values.iter().any(|z| z.im.is_nan() || z.im.abs() > 1e-7 * scale) {
+    if values
+        .iter()
+        .any(|z| z.im.is_nan() || z.im.abs() > 1e-7 * scale)
+    {
         return None;
     }
     Some(VecN::from_fn(n, |i, _| values[i].re))
@@ -302,11 +305,10 @@ pub fn eigen(a: &Mat) -> Option<EigenResult> {
     let scale = a.amax();
     if *a == a.transpose() {
         let eig = a.clone().try_symmetric_eigen(f64::EPSILON, 10_000)?;
-        let residual = a * &eig.eigenvectors
-            - &eig.eigenvectors * Mat::from_diagonal(&eig.eigenvalues);
-        let orthogonal = (eig.eigenvectors.transpose() * &eig.eigenvectors - Mat::identity(n, n))
-            .amax()
-            <= 1e-8;
+        let residual =
+            a * &eig.eigenvectors - &eig.eigenvectors * Mat::from_diagonal(&eig.eigenvalues);
+        let orthogonal =
+            (eig.eigenvectors.transpose() * &eig.eigenvectors - Mat::identity(n, n)).amax() <= 1e-8;
         return (residual.amax() <= 1e-8 * scale && orthogonal).then_some(EigenResult {
             eigenvalues: eig.eigenvalues,
             eigenvectors: eig.eigenvectors,

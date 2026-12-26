@@ -1,7 +1,7 @@
 //! Positive definite matrices: verification, nearest PSD, Cholesky.
 
-use crate::Mat;
 use crate::decompositions::{finite, is_symmetric};
+use crate::Mat;
 use nalgebra::SymmetricEigen;
 
 /// Check if a symmetric matrix is positive definite via Cholesky.
@@ -22,8 +22,7 @@ fn symmetric_part(a: &Mat) -> Option<SymmetricEigen<f64, nalgebra::Dyn>> {
 
 /// Whether A is symmetric with every eigenvalue at least `-tol`.
 pub fn is_positive_semidefinite(a: &Mat, tol: f64) -> bool {
-    is_symmetric(a)
-        && symmetric_part(a).is_some_and(|e| e.eigenvalues.iter().all(|&v| v >= -tol))
+    is_symmetric(a) && symmetric_part(a).is_some_and(|e| e.eigenvalues.iter().all(|&v| v >= -tol))
 }
 
 /// The nearest positive semi-definite matrix in the Frobenius norm: clip the negative

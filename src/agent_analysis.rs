@@ -1,8 +1,8 @@
 //! Agent correlation analysis: eigenvalue methods for agent similarity matrices.
 
-use crate::{Mat, VecN};
 use crate::decompositions::{eigen, is_symmetric};
 use crate::norms::condition_number;
+use crate::{Mat, VecN};
 
 /// Agent similarity analysis result.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -24,7 +24,11 @@ pub struct AgentSimilarityResult {
 }
 
 /// Analyze agent similarity matrix using eigenvalue methods.
-pub fn analyze_agent_similarity(sim: &Mat, n_clusters: usize, tol: f64) -> Option<AgentSimilarityResult> {
+pub fn analyze_agent_similarity(
+    sim: &Mat,
+    n_clusters: usize,
+    tol: f64,
+) -> Option<AgentSimilarityResult> {
     let n = sim.nrows();
     if n == 0 || !is_symmetric(sim) || tol.is_nan() {
         return None;
@@ -61,7 +65,12 @@ pub fn analyze_agent_similarity(sim: &Mat, n_clusters: usize, tol: f64) -> Optio
     })
 }
 
-fn spectral_cluster(v: &Mat, top_k: &[usize], n_clusters: usize, max_iter: usize) -> std::vec::Vec<usize> {
+fn spectral_cluster(
+    v: &Mat,
+    top_k: &[usize],
+    n_clusters: usize,
+    max_iter: usize,
+) -> std::vec::Vec<usize> {
     let n = v.nrows();
     let k = top_k.len().min(n_clusters);
     if k == 0 {
@@ -79,7 +88,12 @@ fn spectral_cluster(v: &Mat, top_k: &[usize], n_clusters: usize, max_iter: usize
     let distance = |i: usize, s: usize| (features.row(i) - features.row(s)).norm_squared();
     let mut seeds = std::vec![0usize];
     while seeds.len() < k {
-        let nearest = |i: usize| seeds.iter().map(|&s| distance(i, s)).fold(f64::INFINITY, f64::min);
+        let nearest = |i: usize| {
+            seeds
+                .iter()
+                .map(|&s| distance(i, s))
+                .fold(f64::INFINITY, f64::min)
+        };
         let far = (0..n).max_by(|&a, &b| nearest(a).total_cmp(&nearest(b)));
         seeds.push(far.unwrap_or(0));
     }

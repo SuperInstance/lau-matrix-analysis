@@ -1,7 +1,7 @@
 //! Matrix norms: operator, Frobenius, nuclear, condition number.
 
-use crate::Mat;
 use crate::decompositions::svd;
+use crate::Mat;
 
 /// Frobenius norm: sqrt(sum of all |a_ij|^2).
 pub fn frobenius_norm(a: &Mat) -> f64 {

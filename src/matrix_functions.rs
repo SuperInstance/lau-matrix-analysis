@@ -1,8 +1,8 @@
 //! Matrix functions: exponential by scaling and squaring; logarithm, square root and
 //! powers for diagonalisable matrices with real eigenvalues.
 
-use crate::Mat;
 use crate::decompositions::{eigen, finite};
+use crate::Mat;
 
 /// Matrix exponential (scaling and squaring of a degree-18 Taylor sum). Works for
 /// any square matrix; `None` if the input or result is not finite. Accuracy drops
@@ -67,7 +67,9 @@ pub fn matrix_log(a: &Mat) -> Option<Mat> {
 
 /// Principal square root; `None` unless A is diagonalisable with eigenvalues ≥ 0.
 pub fn matrix_sqrt(a: &Mat) -> Option<Mat> {
-    let root = apply(a, |v, scale| (v >= -1e-10 * scale).then(|| v.max(0.0).sqrt()))?;
+    let root = apply(a, |v, scale| {
+        (v >= -1e-10 * scale).then(|| v.max(0.0).sqrt())
+    })?;
     matches(&(&root * &root), a).then_some(root)
 }
 
@@ -99,4 +101,3 @@ pub fn matrix_pow(a: &Mat, t: f64) -> Option<Mat> {
     }
     apply(a, |v, scale| (v > 1e-13 * scale).then(|| v.powf(t)))
 }
-
