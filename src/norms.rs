@@ -10,33 +10,18 @@ pub fn frobenius_norm(a: &Mat) -> f64 {
 
 /// Operator norm (spectral norm = largest singular value).
 pub fn operator_norm(a: &Mat) -> f64 {
-    if a.nrows() == 0 || a.ncols() == 0 {
+    if a.is_empty() {
         return 0.0;
     }
-    let ata = a.transpose() * a;
-    // Power iteration for largest eigenvalue of A^T A
-    let n = ata.ncols();
-    let mut v = nalgebra::DVector::from_element(n, 1.0 / (n as f64).sqrt());
-
-    for _ in 0..300 {
-        let w = &ata * &v;
-        let norm = w.norm();
-        if norm < 1e-30 {
-            return 0.0;
-        }
-        v = w / norm;
-    }
-
-    let lambda = v.dot(&(&ata * &v));
-    lambda.abs().sqrt()
+    svd(a).map_or(f64::NAN, |s| s.sigma[0])
 }
 
 /// Nuclear norm (sum of singular values).
 pub fn nuclear_norm(a: &Mat) -> f64 {
-    match svd(a) {
-        Some(s) => s.sigma.iter().sum(),
-        None => 0.0,
+    if a.is_empty() {
+        return 0.0;
     }
+    svd(a).map_or(f64::NAN, |s| s.sigma.iter().sum())
 }
 
 /// 1-norm (max column absolute sum).
@@ -63,24 +48,20 @@ pub fn norm_inf(a: &Mat) -> f64 {
     max_sum
 }
 
-/// Condition number (using the operator/spectral norm).
+/// Spectral condition number σ_max / σ_min over the min(rows, cols) singular values:
+/// infinite for a rank-deficient (or empty) matrix, NaN for non-finite input.
 pub fn condition_number(a: &Mat) -> f64 {
-    let op = operator_norm(a);
-    if op < 1e-15 {
+    if a.is_empty() {
         return f64::INFINITY;
     }
-    // Use SVD for more accurate condition number
-    match svd(a) {
-        Some(s) => {
-            let max_sv = s.sigma.iter().cloned().fold(0.0f64, f64::max);
-            let min_sv = s.sigma.iter().cloned().fold(f64::INFINITY, f64::min);
-            if min_sv < 1e-15 {
-                f64::INFINITY
-            } else {
-                max_sv / min_sv
-            }
-        }
-        None => f64::INFINITY,
+    let Some(s) = svd(a) else {
+        return f64::NAN;
+    };
+    let (max, min) = (s.sigma[0], s.sigma[s.sigma.len() - 1]);
+    if min <= a.nrows().max(a.ncols()) as f64 * f64::EPSILON * max {
+        f64::INFINITY
+    } else {
+        max / min
     }
 }
 
@@ -89,10 +70,13 @@ pub fn trace(a: &Mat) -> f64 {
     (0..a.nrows().min(a.ncols())).map(|i| a[(i, i)]).sum()
 }
 
-/// Rank estimation via SVD (count singular values above tolerance).
-pub fn rank(a: &Mat, tol: f64) -> usize {
-    match svd(a) {
-        Some(s) => s.sigma.iter().filter(|&&v| v > tol).count(),
-        None => 0,
+/// Number of singular values above `tol`; `None` for non-finite input or tolerance.
+pub fn rank(a: &Mat, tol: f64) -> Option<usize> {
+    if a.is_empty() {
+        return Some(0);
     }
+    if tol.is_nan() {
+        return None;
+    }
+    Some(svd(a)?.sigma.iter().filter(|&&v| v > tol).count())
 }

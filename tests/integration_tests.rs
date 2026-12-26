@@ -226,7 +226,7 @@ fn test_rank() {
         4.0, 5.0, 6.0,
         7.0, 8.0, 9.0,
     ]);
-    assert_eq!(rank(&a, 1e-6), 2);
+    assert_eq!(rank(&a, 1e-6), Some(2));
 }
 
 // ===== PERTURBATION TESTS =====
@@ -301,7 +301,7 @@ fn test_sparse_identity() {
     let mut s = SparseCOO::new(3, 3);
     for i in 0..3 { s.add_entry(i, i, 1.0); }
     assert_eq!(s.nnz(), 3);
-    let dense = s.to_dense();
+    let dense = s.to_dense().unwrap();
     let diff = &dense - &identity(3);
     assert!(diff.iter().all(|v| v.abs() < 1e-10));
 }
@@ -313,8 +313,8 @@ fn test_sparse_dense_multiply() {
     s.add_entry(0, 2, 2.0);
     s.add_entry(1, 1, 3.0);
     let b = DMatrix::from_row_slice(3, 2, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-    let result = s.mul_dense(&b);
-    let dense = s.to_dense();
+    let result = s.mul_dense(&b).unwrap();
+    let dense = s.to_dense().unwrap();
     let expected = &dense * &b;
     let diff = &result - &expected;
     assert!(diff.iter().all(|v| v.abs() < 1e-10));
@@ -327,7 +327,7 @@ fn test_sparse_vec_multiply() {
     s.add_entry(1, 2, 1.0);
     s.add_entry(2, 1, 3.0);
     let v = DVector::from_vec(vec![1.0, 2.0, 3.0]);
-    let result = s.mul_vec(&v);
+    let result = s.mul_vec(&v).unwrap();
     assert!((result[0] - 2.0).abs() < 1e-10);
     assert!((result[1] - 3.0).abs() < 1e-10);
     assert!((result[2] - 6.0).abs() < 1e-10);
@@ -480,7 +480,7 @@ fn test_circulant_basic() {
 fn test_circulant_mul() {
     let row = vec![1.0, 2.0, 3.0];
     let v = DVector::from_vec(vec![1.0, 0.0, 0.0]);
-    let result = circulant_mul(&row, &v);
+    let result = circulant_mul(&row, &v).unwrap();
     let c = circulant(&row);
     let expected = &c * &v;
     for i in 0..3 {
@@ -615,7 +615,7 @@ fn test_sparse_transpose() {
     assert_eq!(st.nrows, 3);
     assert_eq!(st.ncols, 2);
     assert_eq!(st.nnz(), 2);
-    assert!((st.to_dense()[(1, 0)] - 5.0).abs() < 1e-10);
+    assert!((st.to_dense().unwrap()[(1, 0)] - 5.0).abs() < 1e-10);
 }
 
 #[test]

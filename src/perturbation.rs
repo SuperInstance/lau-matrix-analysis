@@ -1,35 +1,19 @@
 //! Perturbation theory: eigenvalue sensitivity, condition number of eigenproblem.
 
 use crate::Mat;
-use crate::decompositions::eigen;
+use crate::decompositions::{eigen, real_eigenvalues};
 use crate::norms::operator_norm;
 
 /// Eigenvalue condition number: for each eigenvalue λ_i, compute the condition number
 /// κ_i = 1 / |y_i^H x_i| where x_i, y_i are right and left eigenvectors.
 pub fn eigenvalue_condition_numbers(a: &Mat) -> std::vec::Vec<f64> {
-    let n = a.nrows();
-    let eig = match eigen(a) {
-        Some(e) => e,
-        None => return std::vec![f64::NAN; n],
-    };
-
-    let eig_left = match eigen(&a.transpose()) {
-        Some(e) => e,
-        None => return std::vec![f64::NAN; n],
-    };
-
-    let mut cond_nums = std::vec::Vec::with_capacity(n);
-    for i in 0..n {
-        let xi = eig.eigenvectors.column(i);
-        let yi = eig_left.eigenvectors.column(i);
-        let overlap = yi.dot(&xi).abs();
-        if overlap < 1e-15 {
-            cond_nums.push(f64::INFINITY);
-        } else {
-            cond_nums.push(1.0 / overlap);
-        }
+    // With unit right eigenvectors V, the condition number of λᵢ is the norm of
+    // row i of V⁻¹ (the matching left eigenvector).
+    let inverse = eigen(a).and_then(|e| e.eigenvectors.try_inverse());
+    match inverse {
+        Some(w) => (0..w.nrows()).map(|i| w.row(i).norm()).collect(),
+        None => std::vec![f64::NAN; a.nrows()],
     }
-    cond_nums
 }
 
 /// Bauer-Fike theorem bound.
@@ -50,11 +34,14 @@ pub fn weyl_bound(e: &Mat) -> f64 {
 /// Eigenvalue sensitivity: approximate derivative dλ/dA_{ij} via perturbation.
 pub fn eigenvalue_sensitivity(a: &Mat, eigenvalue_idx: usize, eps: f64) -> Option<Mat> {
     let n = a.nrows();
-    let eig_original = eigen(a)?;
-    if eigenvalue_idx >= eig_original.eigenvalues.len() {
+    if !(eps.is_finite() && eps != 0.0) {
         return None;
     }
-    let lambda_0 = eig_original.eigenvalues[eigenvalue_idx];
+    let original = real_eigenvalues(a)?;
+    if eigenvalue_idx >= original.len() {
+        return None;
+    }
+    let lambda_0 = original[eigenvalue_idx];
 
     let mut sensitivity = Mat::zeros(n, n);
 
@@ -62,15 +49,15 @@ pub fn eigenvalue_sensitivity(a: &Mat, eigenvalue_idx: usize, eps: f64) -> Optio
         for j in 0..n {
             let mut a_pert = a.clone();
             a_pert[(i, j)] += eps;
-            let eig_pert = eigen(&a_pert)?;
+            let perturbed = real_eigenvalues(&a_pert)?;
             let mut min_dist = f64::INFINITY;
-            for k in 0..eig_pert.eigenvalues.len() {
-                let dist = (eig_pert.eigenvalues[k] - lambda_0).abs();
+            for k in 0..perturbed.len() {
+                let dist = (perturbed[k] - lambda_0).abs();
                 if dist < min_dist {
                     min_dist = dist;
                 }
             }
-            sensitivity[(i, j)] = min_dist / eps;
+            sensitivity[(i, j)] = min_dist / eps.abs();
         }
     }
 
