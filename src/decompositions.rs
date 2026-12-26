@@ -16,7 +16,7 @@ pub struct LUResult {
 /// LU decomposition with partial pivoting. Returns P, L, U such that PA = LU.
 pub fn lu(a: &Mat) -> Option<LUResult> {
     let n = a.nrows();
-    if n != a.ncols() || n == 0 {
+    if n != a.ncols() || n == 0 || !finite(a) {
         return None;
     }
 
@@ -36,7 +36,7 @@ pub fn lu(a: &Mat) -> Option<LUResult> {
             }
         }
 
-        if max_val < 1e-15 {
+        if max_val == 0.0 {
             l[(k, k)] = 1.0;
             continue;
         }
@@ -81,35 +81,63 @@ pub struct QRResult {
 pub fn qr(a: &Mat) -> Option<QRResult> {
     let m = a.nrows();
     let n = a.ncols();
-    if m < n {
+    if m < n || !finite(a) {
         return None;
     }
 
     let mut q = Mat::zeros(m, n);
     let mut r = Mat::zeros(n, n);
-
-    let mut v: std::vec::Vec<VecN> = std::vec::Vec::with_capacity(n);
     for j in 0..n {
-        v.push(a.column(j).clone_owned());
-    }
-
-    for j in 0..n {
-        r[(j, j)] = v[j].norm();
-        if r[(j, j)] < 1e-15 {
-            q.set_column(j, &nalgebra::DVector::zeros(m));
-        } else {
-            let qj = &v[j] / r[(j, j)];
-            q.set_column(j, &qj);
+        let mut v = a.column(j).clone_owned();
+        for _ in 0..2 {
+            for i in 0..j {
+                let dot = q.column(i).dot(&v);
+                r[(i, j)] += dot;
+                v -= q.column(i) * dot;
+            }
         }
-
-        for k_idx in (j + 1)..n {
-            let dot = q.column(j).dot(&v[k_idx]);
-            r[(j, k_idx)] = dot;
-            v[k_idx] -= dot * q.column(j);
+        let norm = v.norm();
+        if norm > 1e-13 * a.column(j).norm() {
+            r[(j, j)] = norm;
+            q.set_column(j, &(v / norm));
+        } else {
+            let fill = orthogonal_unit(&q, j);
+            q.set_column(j, &fill);
         }
     }
 
     Some(QRResult { q, r })
+}
+
+pub(crate) fn finite(a: &Mat) -> bool {
+    a.iter().all(|v| v.is_finite())
+}
+
+/// A unit vector orthogonal to the first `used` (orthonormal) columns of `q`.
+fn orthogonal_unit(q: &Mat, used: usize) -> VecN {
+    let m = q.nrows();
+    let mut best = VecN::zeros(m);
+    let mut best_norm = 0.0;
+    for axis in 0..m {
+        let mut v = VecN::zeros(m);
+        v[axis] = 1.0;
+        for _ in 0..2 {
+            for i in 0..used {
+                let dot = q.column(i).dot(&v);
+                v -= q.column(i) * dot;
+            }
+        }
+        let norm = v.norm();
+        if norm > best_norm {
+            best_norm = norm;
+            best = v / norm;
+        }
+    }
+    best
+}
+
+pub fn is_symmetric(a: &Mat) -> bool {
+    a.nrows() == a.ncols() && (a - a.transpose()).amax() <= 1e-10 * a.amax()
 }
 
 /// Cholesky decomposition result: A = L * L^T.
@@ -122,7 +150,7 @@ pub struct CholeskyResult {
 /// Cholesky decomposition. Returns None if matrix is not positive definite.
 pub fn cholesky(a: &Mat) -> Option<CholeskyResult> {
     let n = a.nrows();
-    if n != a.ncols() || n == 0 {
+    if n == 0 || !finite(a) || !is_symmetric(a) {
         return None;
     }
 
@@ -134,7 +162,7 @@ pub fn cholesky(a: &Mat) -> Option<CholeskyResult> {
             sum += l[(j, k)] * l[(j, k)];
         }
         let diag = a[(j, j)] - sum;
-        if diag <= 0.0 {
+        if !(diag > 0.0 && diag.is_finite()) {
             return None;
         }
         l[(j, j)] = diag.sqrt();
@@ -166,64 +194,102 @@ pub struct SVDResult {
 pub fn svd(a: &Mat) -> Option<SVDResult> {
     let m = a.nrows();
     let n = a.ncols();
-    if m == 0 || n == 0 {
+    if m == 0 || n == 0 || !finite(a) {
         return None;
     }
-
-    let ata = a.transpose() * a;
-
-    let k = n.min(m);
-    let mut singular_values = std::vec::Vec::with_capacity(k);
-    let mut v_columns = std::vec::Vec::with_capacity(k);
-    let mut residual = ata.clone();
-
-    for _ in 0..k {
-        let mut v = VecN::from_fn(n, |i, _| {
-            1.0 / (n as f64).sqrt() + (i as f64) * 0.001
+    if m < n {
+        let t = svd(&a.transpose())?;
+        return Some(SVDResult {
+            u: t.v,
+            sigma: t.sigma,
+            v: t.u,
         });
+    }
 
-        for _ in 0..200 {
-            let w = &residual * &v;
-            let norm = w.norm();
-            if norm < 1e-30 {
-                break;
+    // One-sided Jacobi: rotate columns until they are pairwise orthogonal.
+    let scale = a.amax();
+    let mut w = if scale > 0.0 { a / scale } else { a.clone() };
+    let mut v = Mat::identity(n, n);
+    // Columns this small are rounding noise: zero singular values.
+    let noise = f64::EPSILON * m as f64 * w.norm();
+    let mut rotated = true;
+    let mut sweeps = 0;
+    while rotated {
+        if sweeps == 80 {
+            return None;
+        }
+        sweeps += 1;
+        rotated = false;
+        for p in 0..n {
+            for q in p + 1..n {
+                let alpha = w.column(p).norm_squared();
+                let beta = w.column(q).norm_squared();
+                let gamma = w.column(p).dot(&w.column(q));
+                if alpha.sqrt() <= noise
+                    || beta.sqrt() <= noise
+                    || gamma.abs() <= f64::EPSILON * m as f64 * alpha.sqrt() * beta.sqrt()
+                {
+                    continue;
+                }
+                rotated = true;
+                let zeta = (beta - alpha) / (2.0 * gamma);
+                let t = zeta.signum() / (zeta.abs() + 1f64.hypot(zeta));
+                let c = 1.0 / 1f64.hypot(t);
+                let s = c * t;
+                for mat in [&mut w, &mut v] {
+                    for i in 0..mat.nrows() {
+                        let (x, y) = (mat[(i, p)], mat[(i, q)]);
+                        mat[(i, p)] = c * x - s * y;
+                        mat[(i, q)] = s * x + c * y;
+                    }
+                }
             }
-            v = w / norm;
         }
+    }
 
-        let sigma_sq = v.dot(&(&residual * &v));
-        if sigma_sq < 1e-30 {
-            break;
+    let norms: std::vec::Vec<f64> = (0..n).map(|j| w.column(j).norm()).collect();
+    let mut order: std::vec::Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| norms[j].total_cmp(&norms[i]));
+    let mut u = Mat::zeros(m, n);
+    let mut sigma = VecN::zeros(n);
+    let mut vs = Mat::zeros(n, n);
+    for (k, &j) in order.iter().enumerate() {
+        vs.set_column(k, &v.column(j));
+        if norms[j] > noise {
+            sigma[k] = norms[j] * scale;
+            u.set_column(k, &(w.column(j) / norms[j]));
+        } else {
+            let fill = orthogonal_unit(&u, k);
+            u.set_column(k, &fill);
         }
-        let sigma = sigma_sq.sqrt();
-        singular_values.push(sigma);
-        v_columns.push(v.clone());
-
-        let outer = &v * v.transpose().scale(sigma_sq);
-        residual -= Mat::from(outer);
     }
 
-    let r = singular_values.len();
-    let sigma_vec = VecN::from_vec(singular_values);
-    let mut v_mat = Mat::zeros(n, r);
-    for (j, col) in v_columns.iter().enumerate() {
-        v_mat.set_column(j, col);
-    }
-
-    let mut u_mat = Mat::zeros(m, r);
-    for j in 0..r {
-        let av = a * v_mat.column(j);
-        u_mat.set_column(j, &(av / sigma_vec[j]));
-    }
-
-    Some(SVDResult {
-        u: u_mat,
-        sigma: sigma_vec,
-        v: v_mat,
-    })
+    Some(SVDResult { u, sigma, v: vs })
 }
 
-/// Eigendecomposition result: A = V * D * V^{-1}.
+/// The eigenvalues of a square matrix, or `None` if any has an imaginary part
+/// (complex eigenvalues are not supported) or the iteration does not converge.
+pub fn real_eigenvalues(a: &Mat) -> Option<VecN> {
+    let n = a.nrows();
+    if n != a.ncols() || n == 0 || !finite(a) {
+        return None;
+    }
+    if *a == a.transpose() {
+        let eig = a.clone().try_symmetric_eigen(f64::EPSILON, 10_000)?;
+        return Some(eig.eigenvalues);
+    }
+    let scale = a.amax();
+    let schur = nalgebra::linalg::Schur::try_new(a.clone(), f64::EPSILON, 10_000)?;
+    let values = schur.complex_eigenvalues();
+    if values
+        .iter()
+        .any(|z| z.im.is_nan() || z.im.abs() > 1e-7 * scale)
+    {
+        return None;
+    }
+    Some(VecN::from_fn(n, |i, _| values[i].re))
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EigenResult {
     /// Eigenvalues.
@@ -234,41 +300,56 @@ pub struct EigenResult {
 
 /// Eigendecomposition via QR algorithm (simple shiftless for symmetric matrices).
 pub fn eigen(a: &Mat) -> Option<EigenResult> {
+    let values = real_eigenvalues(a)?;
     let n = a.nrows();
-    if n != a.ncols() || n == 0 {
-        return None;
-    }
-
-    let symmetric = *a == a.transpose();
-    if symmetric {
-        let eig = a.clone().try_symmetric_eigen(1e-10, 200)?;
-        Some(EigenResult {
+    let scale = a.amax();
+    if *a == a.transpose() {
+        let eig = a.clone().try_symmetric_eigen(f64::EPSILON, 10_000)?;
+        let residual =
+            a * &eig.eigenvectors - &eig.eigenvectors * Mat::from_diagonal(&eig.eigenvalues);
+        let orthogonal =
+            (eig.eigenvectors.transpose() * &eig.eigenvectors - Mat::identity(n, n)).amax() <= 1e-8;
+        return (residual.amax() <= 1e-8 * scale && orthogonal).then_some(EigenResult {
             eigenvalues: eig.eigenvalues,
             eigenvectors: eig.eigenvectors,
-        })
-    } else {
-        let mut t = a.clone();
-        let mut q_accum = Mat::identity(n, n);
-
-        for _ in 0..500 {
-            let qr_res = t.clone().qr();
-            let q = qr_res.q();
-            let r = qr_res.r();
-            t = &r * &q;
-            q_accum = &q_accum * &q;
-        }
-
-        let eigenvalues = t.diagonal();
-        Some(EigenResult {
-            eigenvalues: eigenvalues.clone_owned(),
-            eigenvectors: q_accum,
-        })
+        });
     }
+
+    // Eigenvectors are the null vectors of A - λI, one cluster of equal λ at a time.
+    let mut sorted: std::vec::Vec<f64> = values.iter().copied().collect();
+    sorted.sort_by(f64::total_cmp);
+    let mut eigenvalues = VecN::zeros(n);
+    let mut eigenvectors = Mat::zeros(n, n);
+    let mut start = 0;
+    while start < n {
+        let mut end = start + 1;
+        while end < n && sorted[end] - sorted[end - 1] <= 1e-6 * scale {
+            end += 1;
+        }
+        let lambda = sorted[start..end].iter().sum::<f64>() / (end - start) as f64;
+        let s = svd(&(a - Mat::identity(n, n) * lambda))?;
+        for (k, col) in (start..end).enumerate() {
+            eigenvalues[col] = lambda;
+            eigenvectors.set_column(col, &s.v.column(n - 1 - k));
+        }
+        start = end;
+    }
+    // Refuse defective (or nearly defective) matrices and inaccurate pairs.
+    let residual = a * &eigenvectors - &eigenvectors * Mat::from_diagonal(&eigenvalues);
+    let independent = svd(&eigenvectors)?.sigma[n - 1] > 1e-8;
+    (independent && residual.amax() <= 1e-7 * scale).then_some(EigenResult {
+        eigenvalues,
+        eigenvectors,
+    })
 }
 
 /// Solve linear system Ax = b via LU decomposition.
 pub fn solve(a: &Mat, b: &VecN) -> Option<VecN> {
+    if b.len() != a.nrows() || !b.iter().all(|v| v.is_finite()) {
+        return None;
+    }
     let lu_res = lu(a)?;
+    let tiny = a.nrows() as f64 * f64::EPSILON * a.amax();
     let pb = &lu_res.p * b;
 
     let n = a.nrows();
@@ -289,7 +370,7 @@ pub fn solve(a: &Mat, b: &VecN) -> Option<VecN> {
         for j in (i + 1)..n {
             sum -= lu_res.u[(i, j)] * x[j];
         }
-        if lu_res.u[(i, i)].abs() < 1e-15 {
+        if lu_res.u[(i, i)].abs() <= tiny {
             return None;
         }
         x[i] = sum / lu_res.u[(i, i)];

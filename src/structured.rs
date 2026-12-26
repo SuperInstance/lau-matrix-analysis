@@ -4,6 +4,7 @@ use crate::Mat;
 
 /// Create a Toeplitz matrix from first column (c) and first row (r).
 /// c[0] must equal r[0] (the diagonal element).
+/// The diagonal is taken from `row[0]` (`col[0]` is not used).
 pub fn toeplitz(col: &[f64], row: &[f64]) -> Mat {
     let n = col.len();
     let m = row.len();
@@ -40,17 +41,22 @@ pub fn circulant(first_row: &[f64]) -> Mat {
 
 /// Fast circulant-vector multiplication via DFT-like approach (O(n^2) fallback).
 /// For production, would use FFT — here we use the circulant structure directly.
-pub fn circulant_mul(first_row: &[f64], v: &nalgebra::DVector<f64>) -> nalgebra::DVector<f64> {
+pub fn circulant_mul(
+    first_row: &[f64],
+    v: &nalgebra::DVector<f64>,
+) -> Option<nalgebra::DVector<f64>> {
     let n = first_row.len();
-    assert_eq!(v.len(), n);
+    if v.len() != n {
+        return None;
+    }
     let mut result = vec![0.0; n];
-    for i in 0..n {
+    for (i, out) in result.iter_mut().enumerate() {
         for j in 0..n {
             let idx = (j + n - i) % n;
-            result[i] += first_row[idx] * v[j];
+            *out += first_row[idx] * v[j];
         }
     }
-    nalgebra::DVector::from_vec(result)
+    Some(nalgebra::DVector::from_vec(result))
 }
 
 /// Create a Vandermonde matrix from a vector of nodes.
@@ -76,7 +82,7 @@ pub fn vandermonde_det(x: &[f64]) -> Option<f64> {
     for i in 1..n {
         for j in 0..i {
             let diff = x[i] - x[j];
-            if diff.abs() < 1e-15 {
+            if diff == 0.0 || diff.is_nan() {
                 return None; // Not distinct
             }
             det *= diff;

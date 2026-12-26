@@ -1,10 +1,11 @@
 [package]
 name = "lau-matrix-analysis"
-version = "0.1.0"
+version = "0.2.0"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/", "target/", ".github/"]
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-matrix-analysis"
-description = "Matrix analysis: decompositions, perturbation theory, structured matrices, and matrix functions"
+description = "Dense matrix decompositions, norms, perturbation bounds, matrix functions and structured matrices on nalgebra"
 
 [dependencies]
 nalgebra = { version = "0.33", features = ["serde-serialize"] }

@@ -1,8 +1,8 @@
 //! Agent correlation analysis: eigenvalue methods for agent similarity matrices.
 
-use crate::{Mat, VecN};
-use crate::decompositions::eigen;
+use crate::decompositions::{eigen, is_symmetric};
 use crate::norms::condition_number;
+use crate::{Mat, VecN};
 
 /// Agent similarity analysis result.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -24,9 +24,13 @@ pub struct AgentSimilarityResult {
 }
 
 /// Analyze agent similarity matrix using eigenvalue methods.
-pub fn analyze_agent_similarity(sim: &Mat, n_clusters: usize, tol: f64) -> Option<AgentSimilarityResult> {
+pub fn analyze_agent_similarity(
+    sim: &Mat,
+    n_clusters: usize,
+    tol: f64,
+) -> Option<AgentSimilarityResult> {
     let n = sim.nrows();
-    if n != sim.ncols() || n == 0 {
+    if n == 0 || !is_symmetric(sim) || tol.is_nan() {
         return None;
     }
 
@@ -38,7 +42,7 @@ pub fn analyze_agent_similarity(sim: &Mat, n_clusters: usize, tol: f64) -> Optio
     let is_psd = eigenvalues.iter().all(|&v| v >= -tol);
 
     let mut indices: std::vec::Vec<usize> = (0..n).collect();
-    indices.sort_by(|&a, &b| eigenvalues[b].partial_cmp(&eigenvalues[a]).unwrap());
+    indices.sort_by(|&a, &b| eigenvalues[b].total_cmp(&eigenvalues[a]));
 
     let k = n_clusters.min(n);
     let top_k: std::vec::Vec<usize> = indices.iter().take(k).copied().collect();
@@ -61,7 +65,12 @@ pub fn analyze_agent_similarity(sim: &Mat, n_clusters: usize, tol: f64) -> Optio
     })
 }
 
-fn spectral_cluster(v: &Mat, top_k: &[usize], n_clusters: usize, max_iter: usize) -> std::vec::Vec<usize> {
+fn spectral_cluster(
+    v: &Mat,
+    top_k: &[usize],
+    n_clusters: usize,
+    max_iter: usize,
+) -> std::vec::Vec<usize> {
     let n = v.nrows();
     let k = top_k.len().min(n_clusters);
     if k == 0 {
@@ -75,11 +84,22 @@ fn spectral_cluster(v: &Mat, top_k: &[usize], n_clusters: usize, max_iter: usize
         }
     }
 
+    // Farthest-point start: identical rows cannot seed two centroids.
+    let distance = |i: usize, s: usize| (features.row(i) - features.row(s)).norm_squared();
+    let mut seeds = std::vec![0usize];
+    while seeds.len() < k {
+        let nearest = |i: usize| {
+            seeds
+                .iter()
+                .map(|&s| distance(i, s))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let far = (0..n).max_by(|&a, &b| nearest(a).total_cmp(&nearest(b)));
+        seeds.push(far.unwrap_or(0));
+    }
     let mut centroids = Mat::zeros(k, k);
-    for (i, row_idx) in (0..n).take(k).enumerate() {
-        for j in 0..k {
-            centroids[(i, j)] = features[(row_idx, j)];
-        }
+    for (c, &s) in seeds.iter().enumerate() {
+        centroids.row_mut(c).copy_from(&features.row(s));
     }
 
     let mut assignments = std::vec![0usize; n];
@@ -135,6 +155,10 @@ fn spectral_cluster(v: &Mat, top_k: &[usize], n_clusters: usize, max_iter: usize
 pub fn build_similarity_matrix(features: &Mat, sigma: f64) -> Mat {
     let n = features.nrows();
     let mut sim = Mat::zeros(n, n);
+    if sigma.is_nan() || sigma <= 0.0 {
+        sim.fill(f64::NAN);
+        return sim;
+    }
 
     for i in 0..n {
         for j in 0..n {
@@ -153,7 +177,10 @@ pub fn build_similarity_matrix(features: &Mat, sigma: f64) -> Mat {
 /// Compute agent diversity metric from similarity matrix.
 pub fn agent_diversity(sim: &Mat) -> f64 {
     let n = sim.nrows();
-    if n <= 1 {
+    if n == 0 || sim.ncols() != n {
+        return f64::NAN;
+    }
+    if n == 1 {
         return 1.0;
     }
 

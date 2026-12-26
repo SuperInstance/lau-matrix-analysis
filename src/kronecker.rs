@@ -31,7 +31,7 @@ pub fn kron(a: &Mat, b: &Mat) -> Mat {
 /// - (A ⊗ B)^T = A^T ⊗ B^T
 /// - (A ⊗ B)^{-1} = A^{-1} ⊗ B^{-1} (when A, B invertible)
 /// - det(A ⊗ B) = det(A)^p * det(B)^m for A m×m, B p×p
-
+///
 /// Verify (A ⊗ B)^T = A^T ⊗ B^T.
 pub fn verify_kron_transpose(a: &Mat, b: &Mat) -> bool {
     let kron_ab = kron(a, b);
@@ -43,6 +43,9 @@ pub fn verify_kron_transpose(a: &Mat, b: &Mat) -> bool {
 
 /// Compute (A ⊗ B)(C ⊗ D) and compare with AC ⊗ BD.
 pub fn verify_kron_mixed_product(a: &Mat, b: &Mat, c: &Mat, d: &Mat) -> bool {
+    if a.ncols() != c.nrows() || b.ncols() != d.nrows() {
+        return false;
+    }
     let ac = a * c;
     let bd = b * d;
     let kron_ac_bd = kron(&ac, &bd);

@@ -1,7 +1,8 @@
 //! Positive definite matrices: verification, nearest PSD, Cholesky.
 
+use crate::decompositions::{finite, is_symmetric};
 use crate::Mat;
-use crate::decompositions::eigen;
+use nalgebra::SymmetricEigen;
 
 /// Check if a symmetric matrix is positive definite via Cholesky.
 pub fn is_positive_definite(a: &Mat) -> bool {
@@ -11,80 +12,51 @@ pub fn is_positive_definite(a: &Mat) -> bool {
     crate::decompositions::cholesky(a).is_some()
 }
 
-/// Check if a symmetric matrix is positive semi-definite.
-pub fn is_positive_semidefinite(a: &Mat, tol: f64) -> bool {
-    if a.nrows() != a.ncols() {
-        return false;
-    }
-    let eig = match eigen(a) {
-        Some(e) => e,
-        None => return false,
-    };
-    eig.eigenvalues.iter().all(|&v| v >= -tol)
-}
-
-/// Compute the nearest positive semi-definite matrix to A (Higham's algorithm).
-pub fn nearest_psd(a: &Mat) -> Option<Mat> {
-    let n = a.nrows();
-    if n != a.ncols() {
+/// Eigendecomposition of the symmetric part (A + Aᵀ)/2.
+fn symmetric_part(a: &Mat) -> Option<SymmetricEigen<f64, nalgebra::Dyn>> {
+    if a.nrows() != a.ncols() || a.nrows() == 0 || !finite(a) {
         return None;
     }
+    ((a + a.transpose()) * 0.5).try_symmetric_eigen(f64::EPSILON, 10_000)
+}
 
-    let at = a.transpose();
-    let sym_a = (a + &at) * 0.5;
+/// Whether A is symmetric with every eigenvalue at least `-tol`.
+pub fn is_positive_semidefinite(a: &Mat, tol: f64) -> bool {
+    is_symmetric(a) && symmetric_part(a).is_some_and(|e| e.eigenvalues.iter().all(|&v| v >= -tol))
+}
 
-    let mut x = sym_a;
-
-    for _ in 0..100 {
-        let eig = eigen(&x)?;
-        let mut d = Mat::zeros(n, n);
-        for (i, &val) in eig.eigenvalues.iter().enumerate() {
-            d[(i, i)] = val.max(0.0);
-        }
-        let ev_clone = eig.eigenvectors.clone();
-        let v_inv = ev_clone.try_inverse()?;
-        let x_new = eig.eigenvectors * d * v_inv;
-        
-        let diff = &x_new - &x;
-        let change = diff.iter().map(|v| v * v).sum::<f64>().sqrt();
-        x = x_new;
-        if change < 1e-10 {
-            break;
-        }
-    }
-
-    Some(x)
+/// The nearest positive semi-definite matrix in the Frobenius norm: clip the negative
+/// eigenvalues of the symmetric part (Higham 1988).
+pub fn nearest_psd(a: &Mat) -> Option<Mat> {
+    let e = symmetric_part(a)?;
+    let d = e.eigenvalues.map(|v| v.max(0.0));
+    let x = &e.eigenvectors * Mat::from_diagonal(&d) * e.eigenvectors.transpose();
+    Some((&x + x.transpose()) * 0.5)
 }
 
 /// Result of positive-definiteness verification.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PDVerifyResult {
     pub is_symmetric: bool,
+    /// Smallest eigenvalue of the symmetric part.
     pub min_eigenvalue: f64,
+    /// Largest eigenvalue of the symmetric part.
     pub max_eigenvalue: f64,
     pub is_pd: bool,
     pub is_psd: bool,
 }
 
-/// Verify positive definiteness and return eigenvalue range.
+/// Verify positive definiteness and return the eigenvalue range.
 pub fn pd_verify(a: &Mat) -> Option<PDVerifyResult> {
-    let n = a.nrows();
-    if n != a.ncols() || n == 0 {
-        return None;
-    }
-
-    let sym_diff = a - &a.transpose();
-    let sym_err = sym_diff.iter().map(|v| v * v).sum::<f64>().sqrt();
-
-    let eig = eigen(a)?;
-    let min_eig = eig.eigenvalues.iter().cloned().fold(f64::INFINITY, f64::min);
-    let max_eig = eig.eigenvalues.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-
+    let e = symmetric_part(a)?;
+    let min = e.eigenvalues.min();
+    let max = e.eigenvalues.max();
+    let symmetric = is_symmetric(a);
     Some(PDVerifyResult {
-        is_symmetric: sym_err < 1e-10,
-        min_eigenvalue: min_eig,
-        max_eigenvalue: max_eig,
-        is_pd: min_eig > 0.0,
-        is_psd: min_eig >= -1e-10,
+        is_symmetric: symmetric,
+        min_eigenvalue: min,
+        max_eigenvalue: max,
+        is_pd: is_positive_definite(a),
+        is_psd: symmetric && min >= -1e-10 * a.amax(),
     })
 }

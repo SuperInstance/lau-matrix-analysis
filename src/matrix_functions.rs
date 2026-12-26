@@ -1,126 +1,103 @@
-//! Matrix functions: exponential via Padé, logarithm, square root.
+//! Matrix functions: exponential by scaling and squaring; logarithm, square root and
+//! powers for diagonalisable matrices with real eigenvalues.
 
+use crate::decompositions::{eigen, finite};
 use crate::Mat;
-use crate::decompositions::eigen;
 
-/// Matrix exponential via eigendecomposition: exp(A) = V * exp(D) * V^{-1}.
+/// Matrix exponential (scaling and squaring of a degree-18 Taylor sum). Works for
+/// any square matrix; `None` if the input or result is not finite. Accuracy drops
+/// for matrices of large norm that are far from normal.
 pub fn matrix_exp(a: &Mat) -> Option<Mat> {
     let n = a.nrows();
-    if n != a.ncols() || n == 0 {
+    if n != a.ncols() || n == 0 || !finite(a) {
         return None;
     }
-
-    let eig = eigen(a)?;
-    let d = eig.eigenvalues.map(|v| v.exp());
-    let mut d_mat = Mat::zeros(n, n);
-    for (i, val) in d.iter().enumerate() {
-        d_mat[(i, i)] = *val;
+    let mut norm = (0..n)
+        .map(|j| a.column(j).iter().map(|v| v.abs()).sum::<f64>())
+        .fold(0.0, f64::max);
+    let mut squarings = 0;
+    while norm > 0.5 {
+        if squarings == 60 {
+            return None;
+        }
+        norm /= 2.0;
+        squarings += 1;
     }
-    let v_inv = eig.eigenvectors.clone().try_inverse()?;
-    Some(eig.eigenvectors * d_mat * v_inv)
+    let scaled = a / 2f64.powi(squarings);
+    let mut term = Mat::identity(n, n);
+    let mut sum = Mat::identity(n, n);
+    for k in 1..=18 {
+        term = &term * &scaled / k as f64;
+        sum += &term;
+    }
+    for _ in 0..squarings {
+        sum = &sum * &sum;
+    }
+    finite(&sum).then_some(sum)
 }
 
-/// Matrix exponential via Padé approximation with scaling and squaring.
-/// Uses the [1/1] Padé approximant: exp(A) ≈ (I - A/2)^{-1}(I + A/2)
+/// The same as [`matrix_exp`]; kept for compatibility (it no longer uses a Padé step).
 pub fn matrix_exp_pade(a: &Mat) -> Option<Mat> {
-    let n = a.nrows();
-    if n != a.ncols() || n == 0 {
-        return None;
-    }
-
-    let norm = a.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
-    // Choose s such that ||A/2^s|| < 0.5
-    let mut s = 0usize;
-    let mut scaled_norm = norm;
-    while scaled_norm > 0.5 {
-        scaled_norm /= 2.0;
-        s += 1;
-    }
-    let scale = 1.0 / (1u64 << s) as f64;
-    let scaled_a = a.scale(scale);
-
-    let i_n = Mat::identity(n, n);
-    let half_a = scaled_a.scale(0.5);
-    let numer = &i_n + &half_a;
-    let denom = (&i_n - half_a).try_inverse()?;
-    let mut result = denom * numer;
-
-    // Repeated squaring: exp(A) = (exp(A/2^s))^{2^s}
-    for _ in 0..s {
-        result = result.clone() * &result;
-    }
-
-    Some(result)
+    matrix_exp(a)
 }
 
-/// Matrix logarithm: if A = V D V^{-1}, then log(A) = V log(D) V^{-1}.
+/// V f(D) V⁻¹; `None` unless A is diagonalisable with real eigenvalues accepted by `f`.
+fn apply(a: &Mat, f: impl Fn(f64, f64) -> Option<f64>) -> Option<Mat> {
+    let eig = eigen(a)?;
+    let scale = a.amax();
+    let d: std::vec::Vec<f64> = eig
+        .eigenvalues
+        .iter()
+        .map(|&v| f(v, scale))
+        .collect::<Option<_>>()?;
+    let inverse = eig.eigenvectors.clone().try_inverse()?;
+    let out = &eig.eigenvectors * Mat::from_diagonal(&d.into()) * inverse;
+    finite(&out).then_some(out)
+}
+
+fn matches(got: &Mat, want: &Mat) -> bool {
+    (got - want).amax() <= 1e-7 * want.amax()
+}
+
+/// Real logarithm; `None` unless A is diagonalisable with positive eigenvalues.
 pub fn matrix_log(a: &Mat) -> Option<Mat> {
-    let n = a.nrows();
-    if n != a.ncols() || n == 0 {
-        return None;
-    }
-
-    let eig = eigen(a)?;
-
-    for &v in eig.eigenvalues.iter() {
-        if v <= 0.0 {
-            return None;
-        }
-    }
-
-    let d = eig.eigenvalues.map(|v| v.ln());
-    let mut d_mat = Mat::zeros(n, n);
-    for (i, val) in d.iter().enumerate() {
-        d_mat[(i, i)] = *val;
-    }
-    let v_inv = eig.eigenvectors.clone().try_inverse()?;
-    Some(eig.eigenvectors * d_mat * v_inv)
+    let log = apply(a, |v, scale| (v > 1e-13 * scale).then(|| v.ln()))?;
+    matches(&matrix_exp(&log)?, a).then_some(log)
 }
 
-/// Matrix square root: if A = V D V^{-1}, then sqrt(A) = V sqrt(D) V^{-1}.
+/// Principal square root; `None` unless A is diagonalisable with eigenvalues ≥ 0.
 pub fn matrix_sqrt(a: &Mat) -> Option<Mat> {
-    let n = a.nrows();
-    if n != a.ncols() || n == 0 {
-        return None;
-    }
-
-    let eig = eigen(a)?;
-
-    for &v in eig.eigenvalues.iter() {
-        if v < -1e-10 {
-            return None;
-        }
-    }
-
-    let d = eig.eigenvalues.map(|v| v.max(0.0).sqrt());
-    let mut d_mat = Mat::zeros(n, n);
-    for (i, val) in d.iter().enumerate() {
-        d_mat[(i, i)] = *val;
-    }
-    let v_inv = eig.eigenvectors.clone().try_inverse()?;
-    Some(eig.eigenvectors * d_mat * v_inv)
+    let root = apply(a, |v, scale| {
+        (v >= -1e-10 * scale).then(|| v.max(0.0).sqrt())
+    })?;
+    matches(&(&root * &root), a).then_some(root)
 }
 
-/// Matrix power: A^t for real t.
+/// Aᵗ. Integer powers are repeated multiplication (negative ones of the inverse);
+/// other powers need a diagonalisable A with positive eigenvalues.
 pub fn matrix_pow(a: &Mat, t: f64) -> Option<Mat> {
     let n = a.nrows();
-    if n != a.ncols() || n == 0 {
+    if n != a.ncols() || n == 0 || !finite(a) || !t.is_finite() {
         return None;
     }
-
-    let eig = eigen(a)?;
-
-    for &v in eig.eigenvalues.iter() {
-        if v <= 0.0 && t != t.trunc() {
-            return None;
+    if t == t.trunc() && t.abs() <= 1e9 {
+        let mut base = if t < 0.0 {
+            a.clone().try_inverse()?
+        } else {
+            a.clone()
+        };
+        let mut left = t.abs() as u64;
+        let mut out = Mat::identity(n, n);
+        while left > 0 {
+            if left % 2 == 1 {
+                out = &out * &base;
+            }
+            left /= 2;
+            if left > 0 {
+                base = &base * &base;
+            }
         }
+        return finite(&out).then_some(out);
     }
-
-    let d = eig.eigenvalues.map(|v| v.powf(t));
-    let mut d_mat = Mat::zeros(n, n);
-    for (i, val) in d.iter().enumerate() {
-        d_mat[(i, i)] = *val;
-    }
-    let v_inv = eig.eigenvectors.clone().try_inverse()?;
-    Some(eig.eigenvectors * d_mat * v_inv)
+    apply(a, |v, scale| (v > 1e-13 * scale).then(|| v.powf(t)))
 }
