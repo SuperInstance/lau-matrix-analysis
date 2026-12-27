@@ -1,7 +1,5 @@
-//! # lau-matrix-analysis
-//!
-//! Matrix analysis: decompositions, perturbation theory, structured matrices, and matrix functions.
-
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 pub mod agent_analysis;
 pub mod decompositions;
 pub mod kronecker;

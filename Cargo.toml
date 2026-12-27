@@ -1,6 +1,8 @@
 [package]
+readme = "README.md"
+documentation = "https://docs.rs/lau-matrix-analysis"
 name = "lau-matrix-analysis"
-version = "0.2.0"
+version = "0.2.1"
 exclude = ["AGENT.md", "CLAUDE.md", "memory/", "target/", ".github/"]
 edition = "2021"
 license = "MIT"

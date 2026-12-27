@@ -1,267 +1,183 @@
 # lau-matrix-analysis
 
-A Rust library for matrix analysis: decompositions (LU, QR, Cholesky, SVD, eigendecomposition), matrix norms, perturbation theory, structured matrices, Kronecker products, matrix functions (exp, log, sqrt, pow), sparse matrices, and agent similarity analysis — built on `nalgebra`.
-
-## What This Does
-
-`lau-matrix-analysis` provides the core algorithms of numerical linear algebra as pure functions operating on `nalgebra::DMatrix<f64>`:
-
-- **Decompositions** — LU with partial pivoting, QR via modified Gram-Schmidt, Cholesky, SVD (one-sided Jacobi), eigendecomposition (real eigenvalues only; `None` for complex or defective matrices), linear system solving.
-- **Norms** — Frobenius, operator (spectral), nuclear, 1-norm, ∞-norm, condition number, trace, rank.
-- **Perturbation theory** — Eigenvalue condition numbers, Bauer-Fike bound, Weyl's inequality, element-wise eigenvalue sensitivity.
-- **Positive definite matrices** — PD/PSD verification, nearest PSD matrix (eigenvalue clipping), eigenvalue range reporting.
-- **Sparse matrices** — COO format with sparse-dense and sparse-vector multiplication.
-- **Kronecker products** — ⊗ product, mixed-product verification, Kronecker sum.
-- **Matrix functions** — Exponential (scaling and squaring, any square matrix), logarithm, square root and real powers (diagonalisable matrices with real eigenvalues; integer powers for any matrix).
-- **Structured matrices** — Toeplitz, symmetric Toeplitz, circulant (with structured multiply), Vandermonde (with determinant), Hankel.
-- **Agent analysis** — Spectral clustering on similarity matrices, Gaussian (RBF) kernel, diversity metrics.
-
-## Key Idea
-
-Everything is expressed as **pure functions taking `&DMatrix<f64>` and returning typed result structs** (e.g., `LUResult { p, l, u }`). There's no mutable state, no traits to implement, no generics to wrangle. You pass in a matrix, you get back a decomposition. This makes the library straightforward to use for prototyping, teaching, and embedding in agent systems that need linear algebra.
-
-## Install
+Dense real matrix analysis on `nalgebra::DMatrix<f64>`: LU/QR/Cholesky/
+SVD/eigendecomposition, norms and condition numbers, perturbation
+bounds, positive-definite checks, Kronecker products, matrix functions,
+structured matrices (Toeplitz/circulant/Vandermonde/Hankel), COO sparse
+matrices, and agent-similarity analysis. The organising convention:
+**when a decomposition does not exist or cannot be verified, the
+function returns `None`** — defective matrices, complex eigenvalues,
+non-finite input — rather than returning a plausible wrong answer.
 
 ```toml
 [dependencies]
-lau-matrix-analysis = { git = "https://github.com/SuperInstance/lau-matrix-analysis" }
+lau-matrix-analysis = "0.2.1"
 ```
 
-Requires `nalgebra` (with `serde-serialize` feature), `serde`, and `num-traits`.
+(An earlier README gave a git dependency and told readers to add
+`nalgebra`/`serde`/`num-traits` themselves. The crate is on crates.io
+and its dependencies come with it; you need `nalgebra` in your own
+manifest only to name `DMatrix` in your code, at a compatible 0.33.)
 
-## Quick Start
+## Why it exists
 
-### Decompositions
+What are this matrix's factors, spectrum, norms, and sensitivity — and
+when is the honest answer "that does not exist here"? General linear
+algebra already lives in `nalgebra`; this crate is the analysis layer
+above it: verified decompositions, perturbation bounds, structured
+constructors, and refusal semantics. The negative space: real `f64`
+only (no complex matrices — a matrix with complex eigenvalues gets
+`None` from `eigen`, by design), dense-first (sparse is COO with
+conversion, no iterative solvers), no automatic differentiation, no
+GPU. For the underlying linear algebra use `nalgebra` directly.
 
-```rust
-use lau_matrix_analysis::*;
-use nalgebra::{DMatrix, DVector};
+## Theory
 
-let a = DMatrix::from_row_slice(3, 3, &[
-    2.0, 1.0, 0.0,
-    1.0, 3.0, 1.0,
-    0.0, 1.0, 2.0,
-]);
+Types: `Mat = DMatrix<f64>`, `VecN = DVector<f64>`, both re-exported.
+All functions are pure; result structs carry the factors.
 
-// LU: PA = LU
-let lu_res = lu(&a).unwrap();
-let pa = &lu_res.p * &a;
-let lu_mat = &lu_res.l * &lu_res.u;
-assert!((pa - lu_mat).norm() < 1e-8);
+- **LU** with partial pivoting: $PA = LU$, `LUResult { p, l, u }`.
+  **QR** by modified Gram–Schmidt: $A = QR$. **Cholesky**: $A = LL^T$
+  for positive-definite $A$, `None` otherwise. **SVD** by one-sided
+  Jacobi: $A = U\Sigma V^T$, singular values descending.
+- **Eigen**: symmetric matrices via nalgebra's symmetric eigensolver
+  with residual and orthogonality checks; non-symmetric via Schur
+  decomposition for eigenvalues (complex part beyond $10^{-7}\|A\|$
+  refuses) and null-space eigenvectors per eigenvalue cluster, refusing
+  defective/nearly-defective matrices (eigenvector matrix's smallest
+  singular value ≤ $10^{-8}$, or residual > $10^{-7}\|A\|$). A returned
+  `EigenResult` has been *checked*: $\|AV - V\Lambda\|$ small. A
+  `None` means "not diagonalisable over the reals, or not verifiably
+  so" — not "eigenvalues do not exist".
+- **Norms**: Frobenius $\|A\|_F = \sqrt{\sum a_{ij}^2}$; operator
+  (spectral) norm $\sigma_{max}$; nuclear norm $\sum\sigma_i$; 1-norm
+  (max column sum); ∞-norm (max row sum); condition number
+  $\sigma_{max}/\sigma_{min}$, infinite for rank-deficient or empty
+  matrices, NaN for non-finite input. `rank(a, tol)` counts singular
+  values above `tol` — rank is a tolerance decision, and the tolerance
+  is the caller's.
+- **Perturbation**: eigenvalue condition numbers, Bauer–Fike bound
+  ($\kappa(V)\|E\|$ style bound on eigenvalue displacement for
+  diagonalisable $A$), Weyl bound ($\|E\|_2$ for symmetric
+  perturbations), finite-difference eigenvalue sensitivity. Bounds are
+  upper bounds, often pessimistic; they are not error estimates.
+- **Positive definite**: Cholesky-based PD test, eigenvalue-based PSD
+  test with tolerance, nearest PSD by eigenvalue clipping (the Frobenius-
+  nearest PSD matrix to a symmetric input, by Higham's theorem — for
+  non-symmetric input it operates on the symmetric part's spectrum as
+  implemented; symmetrise first if that is what you mean).
+- **Kronecker**: $A \otimes B$, transpose and mixed-product identity
+  verifiers, Kronecker sum $A \oplus B = A\otimes I + I\otimes B$.
+- **Matrix functions**: `matrix_exp` by scaling-and-squaring with a
+  degree-18 Taylor sum, any square matrix, `None` on non-finite
+  input/result; accuracy degrades for large-norm non-normal matrices.
+  `matrix_exp_pade` is the same function kept for compatibility — it no
+  longer uses a Padé step, despite the name. `matrix_log`,
+  `matrix_sqrt`, non-integer `matrix_pow` go through the
+  eigendecomposition ($Vf(D)V^{-1}$) and therefore require a
+  diagonalisable matrix with eigenvalues in $f$'s domain, verified by
+  round-trip (`exp(log A) ≈ A`, `sqrt(A)² ≈ A`) before returning.
+  Integer powers are repeated multiplication (inverse for negative).
+- **Structured**: Toeplitz/symmetric Toeplitz/circulant (with
+  structured multiply)/Vandermonde (+ determinant
+  $\prod_{i<j}(x_j-x_i)$)/Hankel constructors from first row/column.
+- **Sparse COO**: entry list with duplicate entries summed on use,
+  sparse×dense, sparse×vector, transpose, densify. No sparse solvers.
+- **Agent analysis**: Gaussian-kernel similarity matrices, spectral
+  clustering helpers, diversity metrics over similarity matrices.
 
-// QR: A = QR
-let qr_res = qr(&a).unwrap();
-let qr_mat = &qr_res.q * &qr_res.r;
+## Worked example
 
-// Cholesky (PD matrices only)
-let chol = cholesky(&a).unwrap(); // A = L·Lᵀ
-
-// Eigendecomposition
-let eig = eigen(&a).unwrap();
-println!("eigenvalues: {:?}", eig.eigenvalues);
-
-// Solve Ax = b
-let b = DVector::from_vec(vec![1.0, 2.0, 3.0]);
-let x = solve(&a, &b).unwrap();
-```
-
-### Norms & Condition Numbers
-
-```rust
-use lau_matrix_analysis::*;
-let a = nalgebra::DMatrix::<f64>::identity(3, 3);
-let op = operator_norm(&a);      // spectral norm
-let fro = frobenius_norm(&a);    // Frobenius norm
-let nuc = nuclear_norm(&a);      // sum of singular values
-let cond = condition_number(&a); // σ_max / σ_min
-let tr = trace(&a);
-let r = rank(&a, 1e-6);          // rank via SVD threshold
-```
-
-### Matrix Functions
-
-```rust
-use lau_matrix_analysis::*;
-let a = nalgebra::DMatrix::<f64>::identity(3, 3) * 2.0;
-let exp_a = matrix_exp(&a).unwrap();         // e^A by scaling and squaring
-let exp_pade = matrix_exp_pade(&a).unwrap(); // the same function, old name
-let log_a = matrix_log(&exp_a).unwrap();     // log(A) — inverse of exp
-let sqrt_a = matrix_sqrt(&a).unwrap();       // √A — satisfies √A · √A = A
-let pow_a = matrix_pow(&a, 2.5).unwrap();    // A^2.5
-```
-
-### Structured Matrices
-
-```rust
-use lau_matrix_analysis::*;
-use nalgebra::DVector;
-// Toeplitz: constant diagonals
-let t = toeplitz(&[1.0, 2.0, 3.0], &[1.0, 4.0, 5.0]);
-
-// Circulant
-let c = circulant(&[1.0, 2.0, 3.0]);
-let v = DVector::from_vec(vec![1.0, 0.0, 0.0]);
-let result = circulant_mul(&[1.0, 2.0, 3.0], &v);
-
-// Vandermonde
-let v = vandermonde(&[1.0, 2.0, 3.0], 3);
-let det = vandermonde_det(&[1.0, 2.0, 3.0]); // = ∏(x_i - x_j)
-```
-
-### Agent Similarity Analysis
+$A = \begin{pmatrix}2&1\\1&2\end{pmatrix}$ has eigenvalues 3 and 1,
+$\|A\|_F = \sqrt{10}$, operator norm 3, nuclear norm 4, condition
+number 3.
 
 ```rust
 use lau_matrix_analysis::*;
 use nalgebra::DMatrix;
-// Build similarity matrix from features via RBF kernel
-let features = DMatrix::from_row_slice(4, 2, &[
-    0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0,
-]);
-let sim = build_similarity_matrix(&features, 1.0);
 
-// Spectral clustering
-let result = analyze_agent_similarity(&sim, 2, 1e-6).unwrap();
-println!("clusters: {:?}", result.clusters);
-println!("effective rank: {}", result.effective_rank);
-println!("diversity: {}", agent_diversity(&sim));
+let a = DMatrix::from_row_slice(2, 2, &[2.0, 1.0, 1.0, 2.0]);
+let eig = eigen(&a).unwrap();
+let mut vals: Vec<f64> = eig.eigenvalues.iter().copied().collect();
+vals.sort_by(f64::total_cmp);
+assert!((vals[0] - 1.0).abs() < 1e-10 && (vals[1] - 3.0).abs() < 1e-10);
+assert!((frobenius_norm(&a) - 10.0f64.sqrt()).abs() < 1e-12);
+assert!((operator_norm(&a) - 3.0).abs() < 1e-10);
+assert!((nuclear_norm(&a) - 4.0).abs() < 1e-10);
+assert!((condition_number(&a) - 3.0).abs() < 1e-10);
+
+let lu_res = lu(&a).unwrap();
+assert!((&lu_res.p * &a - &lu_res.l * &lu_res.u).norm() < 1e-10);
+
+// Rotation matrix: complex eigenvalues, refused rather than faked.
+let rot = DMatrix::from_row_slice(2, 2, &[0.0, -1.0, 1.0, 0.0]);
+assert!(eigen(&rot).is_none());
+assert!(matrix_exp(&rot).is_some()); // exp exists for any square matrix
 ```
 
-## API Reference
+## API guide
 
-### `decompositions`
+Modules: `decompositions`, `norms`, `perturbation`,
+`positive_definite`, `kronecker`, `matrix_functions`, `structured`,
+`sparse`, `agent_analysis`; items re-exported at the root. Decomposition
+and function calls return `Option<..>` (`None` = does not exist / not
+verifiable / non-finite); norms return `f64` with NaN/infinity
+conventions above; constructors return `Mat` directly. Costs are the
+classical dense ones: LU/QR/Cholesky/eigen/SVD $O(n^3)$, norms via SVD
+$O(n^3)$ except Frobenius/1/∞ at $O(n^2)$, Kronecker $O((mn)^2)$ memory
+— the product is materialised, never implicit.
 
-| Function | Returns | Description |
-|---|---|---|
-| `lu(&A)` | `Option<LUResult>` | PA = LU with partial pivoting |
-| `qr(&A)` | `Option<QRResult>` | A = QR via modified Gram-Schmidt |
-| `cholesky(&A)` | `Option<CholeskyResult>` | A = LLᵀ (PD only) |
-| `svd(&A)` | `Option<SVDResult>` | A = UΣVᵀ by one-sided Jacobi, zeros included |
-| `eigen(&A)` | `Option<EigenResult>` | A = VDV⁻¹; `None` if complex or defective |
-| `solve(&A, &b)` | `Option<VecN>` | LU-based linear system solver |
+## Honest limitations
 
-### `norms`
+- Real matrices only; complex spectra are refused, not represented.
+- Dense $O(n^3)$ throughout; no blocked/cache-oblivious kernels, no
+  parallelism. nalgebra underneath is the performance ceiling.
+- Eigenvector accuracy for clustered eigenvalues is limited by the
+  cluster-and-null-space construction; the residual check bounds the
+  damage by refusing.
+- `matrix_exp` is Taylor-based scaling-and-squaring, not the Padé
+  algorithm of Higham (2005); large-norm non-normal inputs lose
+  accuracy before they return `None`.
+- Sparse support is storage and multiplication only.
 
-| Function | Description |
-|---|---|
-| `frobenius_norm(&A)` | ‖A‖_F = √Σ|aᵢⱼ|² |
-| `operator_norm(&A)` | ‖A‖₂ = σ_max |
-| `nuclear_norm(&A)` | ‖A‖_* = Σσᵢ |
-| `norm_1(&A)` | max column sum of |aᵢⱼ| |
-| `norm_inf(&A)` | max row sum of |aᵢⱼ| |
-| `condition_number(&A)` | σ_max / σ_min |
-| `trace(&A)` | Σaᵢᵢ |
-| `rank(&A, tol)` | # singular values > tol (`Option`) |
+## Not this? Look next
 
-### `perturbation`
+- Need the linear algebra itself (solvers, geometry, quaternions)? Use
+  `nalgebra` directly — this crate builds on it.
+- Need probability distributions over matrix-valued data? Start from
+  [lau-probability-theory](https://github.com/SuperInstance/lau-probability-theory)
+  and bring your own covariance handling.
+- Need signal transforms (FFT, filters)? Use
+  [lau-signal-processing](https://github.com/SuperInstance/lau-signal-processing).
 
-| Function | Description |
-|---|---|
-| `eigenvalue_condition_numbers(&A)` | κᵢ = ‖row i of V⁻¹‖; NaN if not diagonalisable |
-| `bauer_fike_bound(&A, &E)` | κ(V)·‖E‖ bound on eigenvalue perturbation |
-| `weyl_bound(&E)` | ‖E‖₂ bound for symmetric case |
-| `eigenvalue_sensitivity(&A, idx, ε)` | dλ/dAᵢⱼ via finite differences |
+## Goes with
 
-### `positive_definite`
+Recipe: build a similarity matrix (`build_similarity_matrix`) →
+`eigen`/`svd` for spectral structure → `condition_number` before
+trusting a solve → `solve` with the residual checked by the caller.
+Companions:
+[lau-signal-processing](https://github.com/SuperInstance/lau-signal-processing)
+(covariance/spectral work on signals) and
+[lau-chaos-theory](https://github.com/SuperInstance/lau-chaos-theory)
+(Jacobian products are matrix products; its Lyapunov code does its own
+QR). Handoff type: `Mat` (`DMatrix<f64>`) everywhere.
 
-| Function | Description |
-|---|---|
-| `is_positive_definite(&A)` | Via Cholesky |
-| `is_positive_semidefinite(&A, tol)` | Via eigenvalues ≥ -tol |
-| `nearest_psd(&A)` | Clip negative eigenvalues of the symmetric part |
-| `pd_verify(&A)` | Full PD verification report |
+## Help improve / expand
 
-### `sparse`
+- Padé-based `matrix_exp` behind the same signature, with the Taylor
+  version kept for comparison; done when both agree to $10^{-12}$ on a
+  test battery including a non-normal matrix.
+- Complex eigenvalue support as a new `eigen_complex` returning
+  `Complex<f64>` values; `eigen` keeps refusing.
+- A returned decomposition whose residual exceeds the stated tolerance
+  falsifies the verification claim — submit the matrix.
 
-| Type/Method | Description |
-|---|---|
-| `SparseCOO::new(rows, cols)` | COOrdinate sparse matrix |
-| `add_entry(i, j, v)` | Insert a nonzero; `false` if out of range |
-| `mul_dense(&B)` | Sparse × dense matrix (`Option`) |
-| `mul_vec(&v)` | Sparse × vector (`Option`) |
-| `to_dense()` | Convert to DMatrix (`Option`) |
-| `transpose()` | Transpose (swap row/col indices) |
+## References
 
-### `kronecker`
+- Golub, G. H. & Van Loan, C. F. (2013). *Matrix Computations*, 4th ed.
+  Johns Hopkins University Press.
+- Higham, N. J. (2008). *Functions of Matrices.* SIAM. (Exp/log/sqrt;
+  nearest PSD.)
+- Trefethen, L. N. & Bau, D. (1997). *Numerical Linear Algebra.* SIAM.
 
-| Function | Description |
-|---|---|
-| `kron(&A, &B)` | Kronecker product A⊗B |
-| `kron_sum(&A, &B)` | Kronecker sum A⊗I + I⊗B |
-| `verify_kron_transpose(&A, &B)` | Check (A⊗B)ᵀ = Aᵀ⊗Bᵀ |
-| `verify_kron_mixed_product(A,B,C,D)` | Check (A⊗B)(C⊗D) = AC⊗BD |
-
-### `matrix_functions`
-
-| Function | Description |
-|---|---|
-| `matrix_exp(&A)` | eᴬ by scaling and squaring |
-| `matrix_exp_pade(&A)` | same as `matrix_exp` |
-| `matrix_log(&A)` | log(A) via eigendecomposition (requires positive eigenvalues) |
-| `matrix_sqrt(&A)` | √A via eigendecomposition (requires non-negative eigenvalues) |
-| `matrix_pow(&A, t)` | Aᵗ (repeated products for integer t) |
-
-### `structured`
-
-| Function | Description |
-|---|---|
-| `toeplitz(col, row)` | Toeplitz matrix from first column/row |
-| `toeplitz_symmetric(col)` | Symmetric Toeplitz |
-| `circulant(row)` | Circulant matrix |
-| `circulant_mul(row, &v)` | Circulant-vector product (`Option`) |
-| `vandermonde(x, m)` | Vandermonde matrix V_{i,j} = xᵢʲ |
-| `vandermonde_det(x)` | Closed-form determinant = ∏(xᵢ - xⱼ) |
-| `hankel(col, row)` | Hankel matrix |
-
-### `agent_analysis`
-
-| Function | Description |
-|---|---|
-| `build_similarity_matrix(&features, σ)` | Gaussian RBF kernel |
-| `analyze_agent_similarity(&sim, k, tol)` | Eigendecomposition + spectral k-means |
-| `agent_diversity(&sim)` | 1 - mean off-diagonal similarity |
-
-## How It Works
-
-1. **LU decomposition** uses Gaussian elimination with partial pivoting: at each step, the row with the largest pivot element is swapped into position. This gives PA = LU where L is unit lower triangular and U is upper triangular.
-
-2. **QR decomposition** uses modified Gram-Schmidt: each column of A is orthogonalized against all previous columns, producing an orthonormal Q and upper triangular R.
-
-3. **Cholesky** directly computes L column by column: L_{jj} = √(A_{jj} - Σₖ L²_{jk}), then L_{ij} = (A_{ij} - Σₖ L_{ik}·L_{jk}) / L_{jj}.
-
-4. **SVD** uses one-sided Jacobi rotations until the columns are orthogonal; their lengths are the singular values.
-
-5. **Eigendecomposition**: symmetric matrices use `nalgebra`'s symmetric solver; others take real eigenvalues from a Schur form and eigenvectors from the null space of A − λI. The result is checked by multiplying back, else `None`.
-
-6. **Matrix exponential** scales A until ‖A/2ˢ‖₁ ≤ 0.5, sums 18 Taylor terms and squares s times. Matrices far from normal with large norm lose accuracy.
-
-7. **Perturbation theory** implements Bauer-Fike (|λ' - λ| ≤ κ(V)·‖E‖ for diagonalizable A+E), Weyl's inequality (‖λ' - λ‖_∞ ≤ ‖E‖₂ for symmetric), and finite-difference eigenvalue sensitivity.
-
-8. **Nearest PSD** averages A with its transpose and clips negative eigenvalues to zero (Higham 1988).
-
-## The Math
-
-**Spectral decomposition:** For diagonalizable A = VDV⁻¹, any analytic function f extends to matrices: f(A) = V·f(D)·V⁻¹ where f(D) applies f element-wise to eigenvalues.
-
-**SVD:** A = UΣVᵀ where U and V are orthogonal and Σ is diagonal with non-negative singular values σ₁ ≥ ... ≥ σᵣ > 0. The operator norm ‖A‖₂ = σ₁, nuclear norm = Σσᵢ.
-
-**Condition number:** κ(A) = ‖A‖·‖A⁻¹‖ = σ_max/σ_min. Large κ means the linear system Ax = b is sensitive to perturbations in b.
-
-**Bauer-Fike theorem:** If A = VDV⁻¹ is diagonalizable and E is a perturbation, then every eigenvalue λ' of A+E satisfies min_λ |λ' - λ| ≤ κ(V)·‖E‖ for any operator norm induced by a monotone vector norm.
-
-**Weyl's inequality:** For Hermitian A and perturbation E, |λᵢ(A+E) - λᵢ(A)| ≤ ‖E‖₂ for corresponding ordered eigenvalues.
-
-**Kronecker product:** (A⊗B)ᵢₚ,ⱼᵧ = aᵢⱼ·bₚᵧ. Properties: (A⊗B)(C⊗D) = AC⊗BD, (A⊗B)ᵀ = Aᵀ⊗Bᵀ, det(A⊗B) = det(A)ᵖ·det(B)ᵐ for A m×m, B p×p.
-
-**Vandermonde determinant:** det(V) = ∏ᵢ>ⱼ(xᵢ - xⱼ). Zero iff the nodes are not distinct.
-
-## Tests
-
-Unit and integration tests, plus seeded random checks that multiply results back and compare a few values with scipy.
-
-```bash
-cargo test
-```
-
-## License
-
-MIT
+MIT. Dependencies: `nalgebra`, `serde`, `num-traits`.

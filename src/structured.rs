@@ -3,7 +3,7 @@
 use crate::Mat;
 
 /// Create a Toeplitz matrix from first column (c) and first row (r).
-/// c[0] must equal r[0] (the diagonal element).
+/// c\[0\] must equal r\[0\] (the diagonal element).
 /// The diagonal is taken from `row[0]` (`col[0]` is not used).
 pub fn toeplitz(col: &[f64], row: &[f64]) -> Mat {
     let n = col.len();
